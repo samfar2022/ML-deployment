@@ -1,0 +1,69 @@
+version: '3.8'
+
+
+x-model: &model-base
+  build:
+    context: ./
+    dockerfile: Dockerfile
+  environment:
+    - API_TOKEN=${API_TOKEN}
+    - SENTRY_DSN=${SENTRY_DSN}
+    - SENTRY_ENVIRONMENT=${SENTRY_ENVIRONMENT}
+    - DEPLOYMENT_COLOR=${IDLE_COLOR}
+
+services:
+  model-dev:
+    <<: *model-base
+    container_name: model-dev
+    image: template-project_development:1.0
+    ports:
+      - 5000:5000
+      - 80:80
+    volumes:
+      - ${LOCAL_REPO_PATH}:/app
+    entrypoint: tail -f /dev/null
+
+  model-unittest:
+    <<: *model-base
+    container_name: model-unittest
+    image: template-project_unit-testing:1.0
+    entrypoint: python3 -m pytest
+
+  model:
+    <<: *model-base
+    image: template-project:1.0
+    restart: always
+    expose:
+      - 56733
+    networks:
+      - deployed-containers
+    entrypoint: uvicorn --host 0.0.0.0 --port 56733 app:app
+    labels:
+      - traefik.enable=true
+      - traefik.http.services.myservice.loadbalancer.responseforwarding.flushinterval=-1
+      - traefik.http.services.myservice.loadbalancer.server.port=56733
+      - traefik.http.services.myservice.loadbalancer.healthcheck.path=/health
+      - traefik.http.services.myservice.loadbalancer.healthcheck.port=56733
+      - traefik.http.services.myservice.loadbalancer.healthcheck.timeout=2s
+      - traefik.http.services.myservice.loadbalancer.healthcheck.interval=60s
+
+  reverse-proxy:
+    container_name: reverse-proxy
+    image: traefik:v2.3
+    command:
+      - --entrypoints.web.address=:80
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --providers.docker.defaultRule=Method(`GET`, `POST`)
+      - --api.insecure=true
+    ports:
+      - 80:80
+      - 8080:8080
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - deployed-containers
+
+networks:
+  deployed-containers:
+    external: true
